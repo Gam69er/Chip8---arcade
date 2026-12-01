@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CHIP-8 ARCADE</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#050607;color:#e8ffec;font-family:ui-monospace,Menlo,monospace}
+  header{padding:20px 16px 0;text-align:center}
+  h1{margin:0;font-size:28px;letter-spacing:4px;color:#7dff9a;text-shadow:0 0 18px #2aff6a}
+  p.sub{margin:6px 0 0;color:#8a9a8e;font-size:13px}
+  main{max-width:760px;margin:0 auto;padding:16px}
+  .screen-wrap{position:relative;background:#000;border:2px solid #2aff6a;border-radius:12px;padding:10px;box-shadow:0 0 30px rgba(42,255,106,.25)}
+  canvas{width:100%;height:auto;display:block;background:#000;image-rendering:pixelated;border-radius:6px}
+  .scan{pointer-events:none;position:absolute;inset:10px;border-radius:6px;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  button{cursor:pointer;border:1px solid #2aff6a;background:#0b1510;color:#e8ffec;padding:10px 14px;border-radius:999px;font:inherit}
+  button:hover{background:#2aff6a;color:#000}
+  button.active{background:#2aff6a;color:#000}
+  .card{background:#0b0e0c;border:1px solid #222;padding:14px;border-radius:12px;margin-top:14px}
+  .games{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .games button{text-align:left;border-radius:12px}
+  .games small{display:block;color:#8a9a8e;margin-top:4px}
+  #keypad{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+  #keypad button{border-radius:10px;padding:14px 0;font-size:16px}
+  #status{margin-top:10px;color:#7dff9a;font-size:13px;min-height:18px}
+  input[type=file]{color:#e8ffec}
+  code{color:#7dff9a}
+</style>
+</head>
+<body>
+<header>
+  <h1>CHIP-8 ARCADE</h1>
+  <p class="sub">Legal emulator. Public domain ROMs only. No BIOS.</p>
+</header>
+<main>
+  <div class="screen-wrap">
+    <canvas id="screen" width="64" height="32"></canvas>
+    <div class="scan"></div>
+  </div>
+  <div id="status">Ready. Load HELLO to test boot.</div>
+
+  <div class="card">
+    <strong>Games in this repo</strong>
+    <div class="games" id="gameList"></div>
+    <div class="row">
+      <label>Or load your own .ch8: <input type="file" id="fileInput" accept=".ch8,.chip8"></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <strong>Controls</strong>
+    <p>Keyboard: 1 2 3 4 / Q W E R / A S D F / Z X C V. Tap the pad on phone.</p>
+    <div id="keypad"></div>
+    <div class="row">
+      <button id="pauseBtn">Pause</button>
+      <button id="resetBtn">Reset</button>
+      <button id="soundBtn">Sound: On</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <strong>How this works</strong>
+    <p>Games live in <code>roms/</code> on GitHub. The page fetches <code>roms/hello.ch8</code> and loads it into memory at 0x200. No ROM is baked into the HTML.</p>
+  </div>
+</main>
+
+<script>
+// ---------- FONTSET: 16 sprites, 5 bytes each, at 0x50 ----------
+const FONTSET = [
+  0xF0,0x90,0x90,0x90,0xF0, 0x20,0x60,0x20,0x20,0x70,
+  0xF0,0x10,0xF0,0x80,0xF0, 0xF0,0x10,0xF0,0x10,0xF0,
+  0x90,0x90,0xF0,0x10,0x10, 0xF0,0x80,0xF0,0x10,0xF0,
+  0xF0,0x80,0xF0,0x90,0xF0, 0xF0,0x10,0x20,0x40,0x40,
+  0xF0,0x90,0xF0,0x90,0xF0, 0xF0,0x90,0xF0,0x10,0xF0,
+  0xF0,0x90,0xF0,0x90,0x90, 0xE0,0x90,0xE0,0x90,0xE0,
+  0xF0,0x80,0x80,0x80,0xF0, 0xE0,0x90,0x90,0x90,0xE0,
+  0xF0,0x80,0xF0,0x80,0xF0, 0xF0,0x80,0xF0,0x80,0x80
+];
+
+// Built-in HELLO ROM, used if roms/hello.ch8 is missing.
+// 00E0, 600A, 610A, A20E, D015, 120A, 0000, sprite F0 90 90 90 F0
+const BUILTIN_HELLO = new Uint8Array([
+  0x00,0xE0, 0x60,0x0A, 0x61,0x0A, 0xA2,0x0E, 0xD0,0x15, 0x12,0x0A, 0x00,0x00,
+  0xF0,0x90,0x90,0x90,0xF0
+]);
+
+class Chip8 {
+  constructor(){ this.reset(); }
+  reset(){
+    this.memory = new Uint8Array(4096);
+    this.V = new Uint8Array(16);
+    this.I = 0;
+    this.pc = 0x200;
+    this.stack = new Array(16).fill(0);
+    this.sp = 0;
+    this.delay = 0;
+    this.sound = 0;
+    this.display = new Uint8Array(64*32);
+    this.keys = new Uint8Array(16);
+    for(let i=0;i<80;i++) this.memory[0x50+i] = FONTSET[i];
+  }
+  load(data){
+    this.reset();
+    for(let i=0;i<data.length;i++) this.memory[0x200+i] = data[i];
+  }
+  cycle(){
+    const opcode = (this.memory[this.pc]<<8) | this.memory[this.pc+1];
+    const x = (opcode>>8)&0xF, y = (opcode>>4)&0xF;
+    const n = opcode&0xF, nnn = opcode&0xFFF, nn = opcode&0xFF;
+    this.pc += 2;
+
+    switch(opcode & 0xF000){
+      case 0x0000:
+        if(opcode===0x00E0) this.display.fill(0);
+        else if(opcode===0x00EE){ this.sp--; this.pc = this.stack[this.sp]; }
+        break;
+      case 0x1000: this.pc = nnn; break;
+      case 0x2000: this.stack[this.sp]=this.pc; this.sp++; this.pc=nnn; break;
+      case 0x3000: if(this.V[x]===nn) this.pc+=2; break;
+      case 0x4000: if(this.V[x]!==nn) this.pc+=2; break;
+      case 0x5000: if(this.V[x]===this.V[y]) this.pc+=2; break;
+      case 0x6000: this.V[x]=nn; break;
+      case 0x7000: this.V[x]=(this.V[x]+nn)&0xFF; break;
+      case 0x8000:
+        switch(n){
+          case 0x0: this.V[x]=this.V[y]; break;
+          case 0x1: this.V[x]|=this.V[y]; this.V[0xF]=0; break;
+          case 0x2: this.V[x]&=this.V[y]; this.V[0xF]=0; break;
+          case 0x3: this.V[x]^=this.V[y]; this.V[0xF]=0; break;
+          case 0x4: { const s=this.V[x]+this.V[y]; this.V[0xF]=s>255?1:0; this.V[x]=s&0xFF; break; }
+          case 0x5: this.V[0xF]=this.V[x]>=this.V[y]?1:0; this.V[x]=(this.V[x]-this.V[y])&0xFF; break;
+          case 0x6: this.V[0xF]=this.V[x]&1; this.V[x]>>=1; break;
+          case 0x7: this.V[0xF]=this.V[y]>=this.V[x]?1:0; this.V[x]=(this.V[y]-this.V[x])&0xFF; break;
+          case 0xE: this.V[0xF]=(this.V[x]>>7)&1; this.V[x]=(this.V[x]<<1)&0xFF; break;
+        }
+        break;
+      case 0x9000: if(this.V[x]!==this.V[y]) this.pc+=2; break;
+      case 0xA000: this.I=nnn; break;
+      case 0xB000: this.pc=nnn+this.V[0]; break;
+      case 0xC000: this.V[x]=Math.floor(Math.random()*256)&nn; break;
+      case 0xD000: {
+        const vx=this.V[x]%64, vy=this.V[y]%32;
+        this.V[0xF]=0;
+        for(let row=0;row<n;row++){
+          const sprite=this.memory[this.I+row];
+          for(let col=0;col<8;col++){
+            if(sprite & (0x80>>col)){
+              const px=vx+col, py=vy+row;
+              if(px>=64||py>=32) continue;
+              const idx=py*64+px;
+              if(this.display[idx]===1) this.V[0xF]=1;
+              this.display[idx]^=1;
+            }
+          }
+        }
+        break;
+      }
+      case 0xE000:
+        if(nn===0x9E){ if(this.keys[this.V[x]]===1) this.pc+=2; }
+        else if(nn===0xA1){ if(this.keys[this.V[x]]===0) this.pc+=2; }
+        break;
+      case 0xF000:
+        switch(nn){
+          case 0x07: this.V[x]=this.delay; break;
+          case 0x0A: {
+            let found=-1;
+            for(let i=0;i<16;i++) if(this.keys[i]===1) found=i;
+            if(found===-1) this.pc-=2; else this.V[x]=found;
+            break;
+          }
+          case 0x15: this.delay=this.V[x]; break;
+          case 0x18: this.sound=this.V[x]; break;
+          case 0x1E: this.I+=this.V[x]; this.V[0xF]=this.I>0xFFF?1:0; this.I&=0xFFF; break;
+          case 0x29: this.I=0x50+this.V[x]*5; break;
+          case 0x33:
+            this.memory[this.I]=Math.floor(this.V[x]/100);
+            this.memory[this.I+1]=Math.floor((this.V[x]%100)/10);
+            this.memory[this.I+2]=this.V[x]%10;
+            break;
+          case 0x55: for(let i=0;i<=x;i++) this.memory[this.I+i]=this.V[i]; break;
+          case 0x65: for(let i=0;i<=x;i++) this.V[i]=this.memory[this.I+i]; break;
+        }
+        break;
+    }
+  }
+}
+
+// ---------- UI ----------
+const chip = new Chip8();
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const img = ctx.createImageData(64,32);
+const statusEl = document.getElementById('status');
+let paused = false, soundOn = true, audioCtx = null;
+
+const GAMES = [
+  { name:'HELLO - First ROM', file:'hello.ch8', desc:'Draws a 0. Proves boot works.' },
+  { name:'PONG', file:'pong.ch8', desc:'Add pong.ch8 to roms/ to enable.' },
+  { name:'TETRIS', file:'tetris.ch8', desc:'Add tetris.ch8 to roms/ to enable.' },
+  { name:'BRIX', file:'brix.ch8', desc:'Add brix.ch8 to roms/ to enable.' },
+];
+
+function render(){
+  for(let i=0;i<64*32;i++){
+    const on = chip.display[i]===1;
+    img.data[i*4]= on?125:0;
+    img.data[i*4+1]= on?255:0;
+    img.data[i*4+2]= on?154:0;
+    img.data[i*4+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+}
+
+function beep(){
+  if(!soundOn) return;
+  try{
+    if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type='square'; o.frequency.value=440; g.gain.value=0.05;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime+0.05);
+  }catch(e){}
+}
+
+setInterval(()=>{
+  if(paused) return;
+  for(let i=0;i<11;i++) chip.cycle();
+  if(chip.delay>0) chip.delay--;
+  if(chip.sound>0){ chip.sound--; if(chip.sound>0) beep(); }
+  render();
+},1000/60);
+
+async function loadGame(game){
+  document.querySelectorAll('.games button').forEach(b=>b.classList.remove('active'));
+  try{
+    const res = await fetch('roms/'+game.file);
+    if(!res.ok) throw new Error('not found');
+    const buf = await res.arrayBuffer();
+    chip.load(new Uint8Array(buf));
+    statusEl.textContent = 'Loaded: '+game.name+' from roms/'+game.file;
+  }catch(e){
+    if(game.file==='hello.ch8'){
+      chip.load(BUILTIN_HELLO);
+      statusEl.textContent = 'Loaded built-in HELLO. Upload roms/hello.ch8 to use the GitHub version.';
+    } else {
+      statusEl.textContent = 'Missing roms/'+game.file+'. Add that file to your repo.';
+    }
+  }
+}
+
+const list = document.getElementById('gameList');
+GAMES.forEach(g=>{
+  const b=document.createElement('button');
+  b.innerHTML = g.name+'<small>'+g.desc+'</small>';
+  b.onclick=()=>{ b.classList.add('active'); loadGame(g); };
+  list.appendChild(b);
+});
+
+const KEYMAP = {'1':0x1,'2':0x2,'3':0x3,'4':0xC,'q':0x4,'w':0x5,'e':0x6,'r':0xD,'a':0x7,'s':0x8,'d':0x9,'f':0xE,'z':0xA,'x':0x0,'c':0xB,'v':0xF};
+window.addEventListener('keydown',e=>{ const k=KEYMAP[e.key.toLowerCase()]; if(k!==undefined) chip.keys[k]=1; });
+window.addEventListener('keyup',e=>{ const k=KEYMAP[e.key.toLowerCase()]; if(k!==undefined) chip.keys[k]=0; });
+
+const PAD = ['1','2','3','C','4','5','6','D','7','8','9','E','A','0','B','F'];
+const PADMAP = {'1':0x1,'2':0x2,'3':0x3,'C':0xC,'4':0x4,'5':0x5,'6':0x6,'D':0xD,'7':0x7,'8':0x8,'9':0x9,'E':0xE,'A':0xA,'0':0x0,'B':0xB,'F':0xF};
+const padEl = document.getElementById('keypad');
+PAD.forEach(label=>{
+  const b=document.createElement('button');
+  b.textContent=label;
+  const code=PADMAP[label];
+  b.addEventListener('pointerdown',()=>chip.keys[code]=1);
+  b.addEventListener('pointerup',()=>chip.keys[code]=0);
+  b.addEventListener('pointerleave',()=>chip.keys[code]=0);
+  padEl.appendChild(b);
+});
+
+document.getElementById('fileInput').addEventListener('change',e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{ chip.load(new Uint8Array(r.result)); statusEl.textContent='Loaded local file: '+f.name; };
+  r.readAsArrayBuffer(f);
+});
+document.getElementById('pauseBtn').onclick=e=>{ paused=!paused; e.target.textContent=paused?'Resume':'Pause'; };
+document.getElementById('resetBtn').onclick=()=>{ chip.reset(); render(); statusEl.textContent='Reset. Load a game again.'; };
+document.getElementById('soundBtn').onclick=e=>{ soundOn=!soundOn; e.target.textContent='Sound: '+(soundOn?'On':'Off'); };
+
+render();
+</script>
+</body>
+</html>
