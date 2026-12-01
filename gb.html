@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GB PLAYER</title>
+<style>
+  body{margin:0;background:#050607;color:#e8ffec;font-family:ui-monospace,Menlo,monospace;text-align:center}
+  h1{font-size:20px;letter-spacing:3px;color:#7dff9a}
+  p{color:#8a9a8e;font-size:13px}
+  #game{width:100%;max-width:700px;margin:0 auto}
+</style>
+</head>
+<body>
+<h1>GB PLAYER</h1>
+<p>Homebrew .gb only. Put your game in roms/game.gb</p>
+<div id="game"></div>
+<script>
+  EJS_player = '#game';
+  EJS_core = 'gb';
+  EJS_gameUrl = 'roms/game.gb';
+  EJS_pathtodata = 'https://cdn.emulatorjs.com/latest/data/';
+  EJS_startOnLoaded = true;
+</script>
+<script src="https://cdn.emulatorjs.com/latest/data/loader.js"></script>
+</body>
+</html>
